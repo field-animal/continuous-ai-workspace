@@ -91,13 +91,19 @@ caw_load_env_file() {
             return 1
         fi
 
-        # 양끝 따옴표 처리 및 Docker Compose .env 파서와의 $ 기호 해석 정합성 일치
-        if [[ "${value}" =~ ^\'(.*)\'$ ]]; then
+        # 양끝 따옴표·인라인 주석 처리 및 Docker Compose .env 파서와의 $ 기호 해석 정합성 일치
+        # - 작은따옴표('...') / 큰따옴표("...") 내부의 # 문자는 리터럴로 보존하고, 닫는 따옴표 뒤 공백+# 주석만 제거
+        # - 따옴표 없는 값은 Docker Compose 규약과 동일하게 공백+#([[:space:]]#) 이후만 인라인 주석으로 제거
+        #   (공백 없는 #은 비밀번호·URL 프래그먼트 등에 포함될 수 있으므로 보존)
+        if [[ "${value}" =~ ^\'([^\']*)\'([[:space:]]+#.*)?$ ]]; then
             # 작은따옴표('...')는 내부 $ 문자를 순수 리터럴로 보존
             value="${BASH_REMATCH[1]}"
         else
-            if [[ "${value}" =~ ^\"(.*)\"$ ]]; then
+            if [[ "${value}" =~ ^\"([^\"]*)\"([[:space:]]+#.*)?$ ]]; then
                 value="${BASH_REMATCH[1]}"
+            else
+                value="${value%%[[:space:]]#*}"
+                value="${value%"${value##*[![:space:]]}"}"
             fi
             # 작은따옴표 없이 단일 $ 가 포함된 해시는 docker compose 직접 실행 시 훼손되므로 즉시 차단(Fail-Close)
             if [[ ( "${key}" == "CAW_HASHED_PASSWORD" || "${key}" == "CAW_SUDO_PASSWORD_HASH" ) && "${value}" == *\$* && "${value}" != *\$\$* ]]; then
