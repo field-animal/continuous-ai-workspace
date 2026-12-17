@@ -53,6 +53,7 @@
    - 웹 IDE에서 Claude Code 또는 Google Antigravity(`agy`) 로그인을 시작하면 일회성 OAuth 콜백 수신 서버가 **컨테이너 내부 네트워크의 `127.0.0.1:<임의포트>`**에만 바인딩됩니다.
    - 브라우저에서 계정 승인을 마치면 `http://localhost:<임의포트>/...` 주소로 리다이렉트되는데, 브라우저는 원격 컨테이너가 아닌 **사용자 로컬 PC의 `localhost`**로 접속을 시도하여 연결 거부(`ERR_CONNECTION_REFUSED`)가 발생합니다.
    - 또한 호스트 OS의 `127.0.0.1`과 브리지 네트워크로 분리된 컨테이너 내부의 `127.0.0.1`도 서로 다른 네트워크 공간이므로 일반 호스트 SSH 포트포워딩(`ssh -L`)만으로는 컨테이너 내부 콜백 포트에 바로 도달하지 못합니다.
+   - 이 현상은 호스트 Docker 소켓(`docker.sock`, `CAW_ENABLE_DOOD`) 마운트 여부와는 무관한 순수 컨테이너 네트워크 네임스페이스 격리 문제입니다.
 2. **해결 방법 1 - `code-server` 내장 터미널에서 내부 루프백 직접 호출 (공통, 가장 빠른 방법)**
    - `code-server` 웹 화면에서 **내장 터미널(`Ctrl + \``)**을 먼저 열어 둡니다 (컨테이너와 동일한 네트워크 공간을 공유함).
    - 좌측 사이드바에서 **Login / Sign in**을 클릭합니다(또는 터미널 `agy`에서 로그인을 시작하고 `+`로 새 내장 터미널 탭을 하나 더 열어 둡니다). *(주의: 완료될 때까지 웹 IDE 창을 새로고침하거나 패널·프로세스를 닫으면 콜백 리스너 포트가 종료되므로 그대로 유지하십시오.)*
@@ -62,5 +63,10 @@
      curl -i "http://localhost:<포트>/callback?code=...&state=..."
      ```
    - `HTTP/1.1 200 OK` (또는 `302 Found`) 응답이 확인되면 인증 토큰(Claude: `~/.claude/.credentials.json`, Antigravity: `~/.gemini/antigravity/antigravity-oauth-token`)이 호스트 공유 경로에 영속 저장되어 이후 재로그인 없이 유지됩니다.
-3. **해결 방법 2 - 호스트 CLI에서 인증 후 볼륨 공유**
-   - 호스트 OS의 CLI(`~/.local/bin/claude` 또는 `~/.local/bin/agy`)에서 인증을 1회 완료하면, `./docker-compose.yml`의 `~/.claude` 및 `~/.gemini` 공유 마운트를 통해 웹 IDE 사이드바 패널에도 인증 상태가 그대로 공유됩니다.
+3. **해결 방법 2 - 호스트 CLI에서 인증 후 볼륨 공유 및 에이전트별 분기점**
+   - 호스트 OS의 CLI(`~/.local/bin/claude` 또는 `~/.local/bin/agy`)에서 인증을 1회 완료하면, `./docker-compose.yml`의 `~/.claude` 및 `~/.gemini` 공유 마운트를 통해 웹 IDE 사이드바 패널에도 인증 상태가 공유됩니다. 단, 두 에이전트의 동작 방식에 아래와 같은 차이가 있습니다.
+   - **Claude Code (`claude`)**:
+     - 헤드리스/원격 CLI 인증 시 브라우저에서 발급받은 인증 코드를 터미널에 직접 붙여넣는 방식을 지원하며, 인증 완료 시 `~/.claude/.credentials.json`에 저장되어 웹 IDE 사이드바에도 재기동 없이 즉시 반영됩니다.
+   - **Google Antigravity (`agy`)**:
+     - CAW 래퍼가 적용된 `agy`(`--app_data_dir=antigravity` 자동 주입)로 실행하여 인증해야 `~/.gemini/antigravity/antigravity-oauth-token`에 저장되어 IDE와 즉시 공유됩니다. 래퍼 없는 단독 CLI 기본 경로(`~/.gemini/antigravity-cli/antigravity-oauth-token`)에 저장된 경우에는 `cont-init.d/30-agent-storage.sh` 또는 `./scripts/install.sh`의 심볼릭 링크 연결이 적용되도록 컨테이너 재기동(또는 `install.sh` 재실행)이 필요합니다.
+     - 원격 터미널 `agy` 로그인에서도 `localhost:<포트>` 콜백 서버가 뜨므로, `curl -i "<URL>"` 전달 시 반드시 **로그인을 시작한 곳과 동일한 네트워크 공간의 다른 터미널 탭**(컨테이너 내장 터미널에서 시작 -> 컨테이너 내장 터미널 새 탭, 호스트 SSH에서 시작 -> 호스트 SSH 새 탭)에서 실행해야 합니다.

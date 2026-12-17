@@ -1,6 +1,6 @@
 # CAW (Continuous AI Workspace)
 
-**버전:** `0.1.18-261124`
+**버전:** `0.1.19-261217`
 
 **CAW (`continuous-ai-workspace`)** 는 클라이언트 기기(노트북·데스크톱)의 전원 종료, 절전 진입, 또는 기기를 소지하지 않은 채 다른 장소의 새로운 머신으로 이동하더라도 **동일한 리눅스 호스트 위에서 AI 에이전트(Google Antigravity, Claude Code)와 웹 IDE(`code-server`), 터미널 멀티플렉서(`tmux` 또는 `zellij`) 세션을 끊김 없이 이어가기 위한 범용 인프라 구성 패키지**입니다.
 
@@ -50,7 +50,7 @@
 
 ```text
 continuous-ai-workspace/
-├── VERSION                          # 패키지 버전 (0.1.18-261124)
+├── VERSION                          # 패키지 버전 (0.1.19-261217)
 ├── AGENTS.md                        # 타 호스트 AI 에이전트 자동 실사·구축 표준 규약
 ├── FAQ.md                           # 아키텍처·와일드카드 서브도메인·보안 경계 FAQ
 ├── .env.example                     # 서버별 환경변수 템플릿 (사용자·경로·멀티플렉서 중립)
@@ -147,6 +147,29 @@ chmod 600 .env
 
 - **환경 구성 자체**: 실행 계정(`UID`, `GID`, `$USER`, `$HOME`) 자동 치환 구조이므로 새 서버의 계정명이나 패키지 설치 경로가 달라도 `.env` 및 `./scripts/install.sh` 실행만으로 즉시 정상 구동됩니다.
 - **과거 에이전트 대화 기록 이관 시 경로 주의**: Antigravity의 대화 DB(`~/.gemini/antigravity/*.db`) 내부에는 워크스페이스 절대경로가 바이너리(Protobuf) 형태로 기록되어 있어 DB 파일을 직접 문자열 치환하면 손상됩니다. 새 서버에서 계정명이나 워크스페이스 상위 경로가 달라졌는데 과거 대화 목록까지 그대로 이어받아야 할 경우에는 DB를 수정하지 말고 새 서버에 **구 경로 -> 신 경로 심볼릭 링크(`ln -s <신경로> <구경로>`)**를 생성하거나, 처음부터 계정 무관 공용 경로(예: `/srv/workspace`)를 워크스페이스 표준으로 사용하십시오.
+
+### 초기 AI 확장 로그인 안내 (컨테이너 OAuth 콜백 대처)
+
+기존 호스트 토큰(`~/.claude`, `~/.gemini`)이 없는 환경에서 웹 IDE(`code-server`)로 처음 로그인하면, 브라우저가 `http://localhost:<포트>/...`로 리다이렉트되면서 연결 거부(`ERR_CONNECTION_REFUSED`)가 발생합니다. 이는 호스트 Docker 소켓(`docker.sock`, `CAW_ENABLE_DOOD`) 마운트 여부와는 완전히 무관한 **컨테이너 네트워크 네임스페이스(루프백) 격리** 현상입니다.
+
+1. **공통 해결 절차 (웹 IDE 사이드바 로그인 시)**
+   - `code-server` 웹 화면에서 **내장 터미널(`Ctrl + \``)**을 미리 열어 둡니다 (로그인 완료 전까지 창 새로고침 및 패널·프로세스 종료 금지).
+   - 사이드바에서 로그인을 진행한 뒤, 브라우저 계정 승인 후 연결 실패 화면의 주소창에서 `http://localhost:<포트>/...` 전체 URL을 복사합니다.
+   - 열어 둔 **`code-server` 내장 터미널**에서 URL을 반드시 큰따옴표(`"..."`)로 감싸 실행합니다 (`&` 기호 잘림 방지):
+     ```bash
+     curl -i "http://localhost:<포트>/callback?code=...&state=..."
+     ```
+   - `HTTP/1.1 200 OK` 또는 `302 Found` 응답이 확인되면 인증 토큰이 호스트 공유 볼륨에 영속 저장됩니다.
+2. **에이전트별 분기점 및 주의사항**
+   - **Claude Code (`anthropic.claude-code` / `claude`)**:
+     - VS Code 기본 Webview 채널을 사용하므로 포트 서브도메인 설정 없이도 로그인 화면이 즉시 표시됩니다.
+     - 호스트 또는 터미널에서 `claude` CLI로 인증(브라우저에서 발급된 인증 코드를 터미널에 직접 붙여넣기 가능)을 1회 완료하면, `~/.claude/.credentials.json` 공유 마운트를 통해 웹 IDE 사이드바에도 재기동 없이 즉시 반영됩니다.
+   - **Google Antigravity / Gemini (`google.google-antigravity` / `agy`)**:
+     - **프록시 선행 조건**: 사이드바 패널 자체가 백지로 로딩되어 로그인 버튼이 보이지 않는다면 인증 문제가 아니라 `ide-[0-9]+.<도메인>` 프록시 라우팅 및 해당 구간 `X-Frame-Options` 제외 미설정 상태입니다(`./examples/`, `./FAQ.md` Q1 참조). 경로 분기(`/ide/`) 환경에서는 사이드바 대신 터미널 `agy` CLI를 사용하십시오.
+     - **CLI 우회 인증 시 저장소 경로 주의**: 호스트/터미널에서 CLI로 먼저 인증할 때는 CAW 래퍼가 적용된 `agy`(`--app_data_dir=antigravity` 자동 주입)로 실행해야 `~/.gemini/antigravity/antigravity-oauth-token`에 저장되어 IDE와 즉시 공유됩니다. 래퍼 없는 단독 CLI 기본 경로(`~/.gemini/antigravity-cli/antigravity-oauth-token`)에 저장된 경우에는 컨테이너 재기동(또는 `./scripts/install.sh` 재실행)으로 심볼릭 링크를 연결해야 IDE에 반영됩니다.
+     - **터미널 로그인 시 콜백 전달 위치**: 원격 터미널 `agy` 로그인에서도 `localhost:<포트>` 콜백이 발생하므로, 반드시 **로그인을 시작한 곳과 동일한 네트워크 공간의 다른 터미널 탭**(컨테이너 내장 터미널에서 시작 -> 컨테이너 내장 터미널 새 탭, 호스트 SSH에서 시작 -> 호스트 SSH 새 탭)에서 `curl -i "<URL>"`를 실행해야 합니다.
+
+상세한 기술 원인 및 트러블슈팅은 [./FAQ.md](./FAQ.md)의 Q5를 참조하십시오.
 
 ---
 
